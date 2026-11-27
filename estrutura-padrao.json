@@ -1,0 +1,95 @@
+{
+  "passingScore": 60,
+  "divideOnlyGradedAxes": true,
+  "treatEmptyItemsAsZero": false,
+  "units": [
+    { "id": "u1", "name": "1ª Unidade" },
+    { "id": "u2", "name": "2ª Unidade" },
+    { "id": "u3", "name": "3ª Unidade" }
+  ],
+  "defaultClasses": [
+    { "serie": "1º ANO", "turma": "A", "disciplina": "Ensino Médio" },
+    { "serie": "1º ANO", "turma": "B", "disciplina": "Ensino Médio" },
+    { "serie": "2º ANO", "turma": "A", "disciplina": "Ensino Médio" },
+    { "serie": "2º ANO", "turma": "B", "disciplina": "Ensino Médio" }
+  ],
+  "defaultAxes": [
+    {
+      "id": "av1",
+      "name": "1ª AV",
+      "weight": 1,
+      "items": [
+        {
+          "id": "av1_portfolio",
+          "name": "Portfólio",
+          "weight": 50,
+          "mode": "percent",
+          "totalQuestions": 100
+        },
+        {
+          "id": "av1_avalia",
+          "name": "Avalia",
+          "weight": 50,
+          "mode": "percent",
+          "totalQuestions": 100
+        }
+      ]
+    },
+    {
+      "id": "av2",
+      "name": "2ª AV",
+      "weight": 1,
+      "items": [
+        {
+          "id": "av2_projetos",
+          "name": "Projetos",
+          "weight": 20,
+          "mode": "decimal",
+          "totalQuestions": 10
+        },
+        {
+          "id": "av2_livro",
+          "name": "Livro",
+          "weight": 20,
+          "mode": "decimal",
+          "totalQuestions": 10
+        },
+        {
+          "id": "av2_fichas",
+          "name": "Fichas",
+          "weight": 20,
+          "mode": "decimal",
+          "totalQuestions": 10
+        },
+        {
+          "id": "av2_testes",
+          "name": "Testes",
+          "weight": 20,
+          "mode": "decimal",
+          "totalQuestions": 10
+        },
+        {
+          "id": "av2_comportamento",
+          "name": "Comportamento",
+          "weight": 20,
+          "mode": "decimal",
+          "totalQuestions": 10
+        }
+      ]
+    },
+    {
+      "id": "av3",
+      "name": "3ª AV",
+      "weight": 1,
+      "items": [
+        {
+          "id": "av3_simulado",
+          "name": "Simulado",
+          "weight": 100,
+          "mode": "questions",
+          "totalQuestions": 35
+        }
+      ]
+    }
+  ]
+}

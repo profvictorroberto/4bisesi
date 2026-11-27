@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SESI Cabo • Gestão de Notas do Ensino Médio</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- TOPO -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-badge">SC</div>
+        <div>
+          <h1>SESI Cabo • Notas EM</h1>
+          <p class="brand-sub">Sistema Avaliativo em Porcentagem • Média <span id="headerPassingScore">60%</span></p>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <button id="syncStatusBtn" class="sync-pill sync-local" title="Clique para forçar sincronização ou ver detalhes">
+          <span class="sync-dot"></span>
+          <span id="syncStatusText">Inicializando...</span>
+        </button>
+
+        <div class="history-controls">
+          <button id="btnUndo" class="btn btn-icon" disabled title="Desfazer (Ctrl+Z)">
+            ↶ <span class="hide-sm">Desfazer</span> <small id="undoCount"></small>
+          </button>
+          <button id="btnRedo" class="btn btn-icon" disabled title="Refazer (Ctrl+Y)">
+            ↷ <span class="hide-sm">Refazer</span> <small id="redoCount"></small>
+          </button>
+          <button id="btnHistoryLog" class="btn btn-icon" title="Ver histórico recente de ações">🕒</button>
+        </div>
+
+        <button id="btnExportCsv" class="btn btn-outline" title="Baixar planilha da turma atual para Excel">📊 Excel (CSV)</button>
+        <button id="btnBackupJson" class="btn btn-outline" title="Baixar cópia de segurança completa">💾 Backup</button>
+        <label class="btn btn-outline file-label" title="Restaurar cópia de segurança (.json)">
+          📂 Restaurar
+          <input type="file" id="inputRestoreJson" accept=".json" hidden />
+        </label>
+        <button id="btnFirebaseModal" class="btn btn-primary-soft" title="Configurar conexão Firebase">🔥 Firebase</button>
+      </div>
+    </header>
+
+    <!-- NAVEGAÇÃO PRINCIPAL + SELETOR DE TURMA/UNIDADE -->
+    <section class="control-bar">
+      <div class="tabs" role="tablist">
+        <button class="tab active" data-tab="grades">📝 Planilha de Notas</button>
+        <button class="tab" data-tab="axes">⚙️ Avaliações & Cálculo</button>
+        <button class="tab" data-tab="classes">👥 Turmas & Alunos</button>
+      </div>
+
+      <div class="context-selectors">
+        <div class="field-inline">
+          <label for="selectClass">Turma / Série</label>
+          <select id="selectClass"></select>
+        </div>
+        <div class="field-inline">
+          <label for="selectUnit">Unidade</label>
+          <select id="selectUnit"></select>
+        </div>
+      </div>
+    </section>
+
+    <!-- PAINEL DE INDICADORES (KPIs) -->
+    <section class="kpi-grid" id="kpiSection">
+      <div class="kpi-card">
+        <span class="kpi-label">Alunos na Turma</span>
+        <strong class="kpi-value" id="kpiTotal">0</strong>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">Média Geral da Turma</span>
+        <strong class="kpi-value kpi-blue" id="kpiAvg">—</strong>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">Na Média (≥ <span class="passing-ref">60%</span>)</span>
+        <strong class="kpi-value kpi-green" id="kpiPassed">0</strong>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">Abaixo da Média</span>
+        <strong class="kpi-value kpi-red" id="kpiFailed">0</strong>
+      </div>
+    </section>
+
+    <!-- ABA 1: PLANILHA DE NOTAS -->
+    <main id="tab-grades" class="tab-panel active">
+      <div class="toolbar">
+        <div class="toolbar-left">
+          <input type="search" id="searchStudent" class="input-search" placeholder="🔍 Buscar aluno pelo nome..." />
+          <select id="filterStatus" class="input-select">
+            <option value="all">Todas as situações</option>
+            <option value="passed">Apenas Aprovados (≥ média)</option>
+            <option value="failed">Apenas Abaixo da Média</option>
+            <option value="pending">Sem notas lançadas</option>
+          </select>
+        </div>
+        <div class="toolbar-right">
+          <button id="btnQuickAddStudent" class="btn btn-primary">+ Aluno nesta turma</button>
+          <button id="btnClearUnitGrades" class="btn btn-danger-soft">🗑️ Limpar Notas da Unidade</button>
+        </div>
+      </div>
+
+      <div class="table-hint">
+        <span>💡 Dica: use <strong>Enter</strong> ou as <strong>setas ↑ ↓</strong> para navegar entre alunos. Notas aceitam vírgula ou ponto. No Simulado, clique no número de questões no cabeçalho para ajustar rapidamente.</span>
+      </div>
+
+      <div class="table-wrapper" id="gradeTableWrapper">
+        <!-- Tabela renderizada dinamicamente -->
+      </div>
+    </main>
+
+    <!-- ABA 2: CONFIGURAR AVALIAÇÕES E CÁLCULO -->
+    <main id="tab-axes" class="tab-panel">
+      <div class="section-header">
+        <div>
+          <h2>Estrutura Avaliativa (<span id="axesClassTitle"></span>)</h2>
+          <p>Personalize os eixos (AVs), adicione/exclua instrumentos, altere pesos e escolha entre Porcentagem, Decimal (0–10) ou Acertos/Questões.</p>
+        </div>
+        <div class="section-actions">
+          <button id="btnAddAxis" class="btn btn-primary">+ Novo Eixo (AV)</button>
+          <button id="btnApplyStructureAll" class="btn btn-outline">📋 Aplicar esta estrutura a todas as turmas</button>
+          <button id="btnResetDefaultAxes" class="btn btn-danger-soft">↺ Restaurar Padrão SESI</button>
+        </div>
+      </div>
+
+      <div class="settings-card">
+        <h3>Regras Gerais de Cálculo</h3>
+        <div class="settings-grid">
+          <label class="setting-item">
+            <span>Média mínima para aprovação (%)</span>
+            <input type="number" id="settingPassingScore" min="1" max="100" step="1" />
+          </label>
+          <label class="setting-toggle">
+            <input type="checkbox" id="settingDivideOnlyGraded" />
+            <div>
+              <strong>Calcular média final apenas pelos eixos (AVs) com nota</strong>
+              <small>Quando ativo, se o aluno só tiver nota na 1ª e 2ª AV, a média divide por 2 até a 3ª AV ser lançada.</small>
+            </div>
+          </label>
+          <label class="setting-toggle">
+            <input type="checkbox" id="settingEmptyAsZero" />
+            <div>
+              <strong>Considerar atividades vazias dentro da AV como 0%</strong>
+              <small>Desativado por padrão para não derrubar a média antes da aplicação de todas as atividades do eixo.</small>
+            </div>
+          </label>
+        </div>
+      </div>
+
+      <div id="axesContainer" class="axes-grid">
+        <!-- Cards dos eixos renderizados dinamicamente -->
+      </div>
+    </main>
+
+    <!-- ABA 3: TURMAS E ALUNOS -->
+    <main id="tab-classes" class="tab-panel">
+      <div class="classes-layout">
+        <!-- COLUNA ESQUERDA: TURMAS/SÉRIES -->
+        <div class="panel-card">
+          <div class="panel-card-header">
+            <div>
+              <h2>Séries e Turmas</h2>
+              <p>Cadastre, renomeie ou remova turmas do 1º, 2º e 3º Ano.</p>
+            </div>
+            <button id="btnNewClass" class="btn btn-primary">+ Nova Turma</button>
+          </div>
+          <div id="classesList" class="classes-list"></div>
+        </div>
+
+        <!-- COLUNA DIREITA: ALUNOS DA TURMA SELECIONADA -->
+        <div class="panel-card">
+          <div class="panel-card-header">
+            <div>
+              <h2 id="rosterTitle">Alunos da Turma</h2>
+              <p id="rosterSubtitle">Gerencie o cadastro de estudantes desta turma.</p>
+            </div>
+            <div class="panel-actions">
+              <button id="btnSortStudents" class="btn btn-outline">A–Z Ordenar</button>
+              <button id="btnBulkStudents" class="btn btn-primary-soft">📋 Colar Lista em Lote</button>
+              <button id="btnAddSingleStudent" class="btn btn-primary">+ Adicionar Aluno</button>
+            </div>
+          </div>
+          <div id="studentsRoster" class="students-roster"></div>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <!-- MODAL GENÉRICO (TURMA / ALUNO / LOTE / HISTÓRICO / FIREBASE) -->
+  <div id="modalOverlay" class="modal-overlay hidden" role="dialog" aria-modal="true">
+    <div class="modal-box">
+      <div class="modal-header">
+        <h3 id="modalTitle">Título</h3>
+        <button id="modalClose" class="btn-close" aria-label="Fechar">&times;</button>
+      </div>
+      <div id="modalBody" class="modal-body"></div>
+      <div id="modalFooter" class="modal-footer"></div>
+    </div>
+  </div>
+
+  <!-- TOAST DE NOTIFICAÇÕES -->
+  <div id="toastContainer" class="toast-container"></div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
