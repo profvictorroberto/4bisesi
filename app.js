@@ -81,6 +81,7 @@ let syncTimer = null;
 let hasPendingSync = false;
 let deletedClassIds = new Set();
 let activeTab = 'grades';
+let modalCancelCallback = null;
 
 // ============================================================================
 // UTILITÁRIOS
@@ -119,6 +120,12 @@ function formatInputDisplay(val) {
   return String(val).replace('.', ',');
 }
 
+function getModeLabel(mode, totalQuestions) {
+  if (mode === 'percent') return 'Porcentagem (0–100%)';
+  if (mode === 'decimal') return 'Decimal (0–10)';
+  return `Acertos / ${totalQuestions || 1}q`;
+}
+
 function showToast(message, type = 'default') {
   const container = document.getElementById('toastContainer');
   const el = document.createElement('div');
@@ -139,7 +146,7 @@ function setSyncStatus(mode, text) {
 }
 
 // ============================================================================
-// CÁLCULOS AVALIATIVOS (PORCENTAGEM, DECIMAL 0-10, ACERTOS/QUESTÕES)
+// CÁLCULOS AVALIATIVOS E CONVERSÃO ENTRE MODOS
 // ============================================================================
 function calculateItemPercentage(rawValue, item) {
   const num = parseLocaleNumber(rawValue);
@@ -156,6 +163,40 @@ function calculateItemPercentage(rawValue, item) {
     return Math.max(0, Math.min(100, (num / total) * 100));
   }
   return null;
+}
+
+function convertValueToMode(rawValue, oldItem, newMode, newTotalQuestions = 20, decimalPlaces = 1) {
+  const pct = calculateItemPercentage(rawValue, oldItem);
+  if (pct === null) return null;
+
+  const factor = Math.pow(10, decimalPlaces);
+
+  if (newMode === 'decimal') {
+    return Math.round((pct / 10) * factor) / factor;
+  }
+  if (newMode === 'percent') {
+    return Math.round(pct * factor) / factor;
+  }
+  if (newMode === 'questions') {
+    const total = Math.max(1, Number(newTotalQuestions) || 1);
+    return Math.round((pct / 100) * total);
+  }
+  return rawValue;
+}
+
+function convertClassItemGrades(targetClass, unitId, itemId, oldItem, newMode, newTotalQuestions, decimalPlaces) {
+  const unitGrades = targetClass.gradesByUnit?.[unitId];
+  if (!unitGrades) return 0;
+  let convertedCount = 0;
+
+  for (const studentId of Object.keys(unitGrades)) {
+    const raw = unitGrades[studentId]?.[itemId];
+    const num = parseLocaleNumber(raw);
+    if (num === null) continue;
+    unitGrades[studentId][itemId] = convertValueToMode(num, oldItem, newMode, newTotalQuestions, decimalPlaces);
+    convertedCount++;
+  }
+  return convertedCount;
 }
 
 function calculateAxisAverage(studentGrades, axis, treatEmptyAsZero) {
@@ -434,12 +475,10 @@ async function pullAndMergeFromCloud() {
     classesSnap.forEach(d => cloudClasses.push(d.data()));
 
     if (cloudClasses.length === 0 && !metaSnap.exists()) {
-      // Primeiro envio: sobe os dados locais para a nuvem
       await pushAllToCloud();
       return;
     }
 
-    // Mesclagem segura por timestamp (a versão mais recente de cada turma vence)
     const localMap = new Map(state.classes.map(c => [c.id, c]));
     const mergedMap = new Map();
 
@@ -452,10 +491,8 @@ async function pullAndMergeFromCloud() {
       }
     }
 
-    // Mantém turmas criadas offline que ainda não estavam na nuvem
     for (const lc of state.classes) {
       if (!mergedMap.has(lc.id)) {
-        // Se a turma local tem alunos ou notas, preserva; senão, usa a lista da nuvem
         const hasContent = (lc.students && lc.students.length > 0) ||
           (lc.gradesByUnit && Object.keys(lc.gradesByUnit).length > 0);
         if (hasContent || cloudClasses.length === 0) {
@@ -545,7 +582,6 @@ async function pushAllToCloud() {
   }
 }
 
-// Protege contra fechar a aba durante gravação na nuvem
 window.addEventListener('beforeunload', (e) => {
   if (hasPendingSync && firebaseReady) {
     e.preventDefault();
@@ -658,10 +694,9 @@ function renderGradeTable() {
     return summary.status === statusFilter;
   });
 
-  // Cabeçalho nível 1 (Eixos)
   let groupHeaders = `<th rowspan="2" class="sticky-col">Aluno (${filteredStudents.length})</th>`;
   axes.forEach((axis, idx) => {
-    const colspan = Math.max(1, axis.items.length) + 1; // itens + subtotal da AV
+    const colspan = Math.max(1, axis.items.length) + 1;
     groupHeaders += `<th colspan="${colspan}" class="axis-color-${idx % 4}">${escapeHtml(axis.name)}</th>`;
   });
   groupHeaders += `
@@ -670,7 +705,6 @@ function renderGradeTable() {
     <th rowspan="2">Ações</th>
   `;
 
-  // Cabeçalho nível 2 (Avaliações dentro de cada eixo)
   let itemHeaders = '';
   axes.forEach(axis => {
     axis.items.forEach(item => {
@@ -691,7 +725,6 @@ function renderGradeTable() {
     itemHeaders += `<th class="av-subtotal-col">Média<br>${escapeHtml(axis.name)}</th>`;
   });
 
-  // Linhas dos alunos
   const passing = Number(state.settings.passingScore) || 60;
   let bodyRows = '';
 
@@ -777,14 +810,12 @@ function getStatusBadgeHtml(status) {
   return `<span class="status-badge status-pending">• Pendente</span>`;
 }
 
-// Atualização instantânea na linha sem perder o foco do cursor
 function updateRowCalculationsDOM(studentId, itemId, rawVal) {
   const cls = getCurrentClass();
   const unitId = state.selectedUnitId;
   const axes = getAxesForUnit(cls, unitId);
   const passing = Number(state.settings.passingScore) || 60;
 
-  // Atualiza chip ao lado do input (Decimal ou Simulado)
   for (const axis of axes) {
     const item = axis.items.find(i => i.id === itemId);
     if (item) {
@@ -798,7 +829,6 @@ function updateRowCalculationsDOM(studentId, itemId, rawVal) {
     }
   }
 
-  // Recalcula subtotais das AVs, Média Final e Situação
   const summary = calculateStudentSummary(cls, unitId, studentId);
   axes.forEach(axis => {
     const td = document.querySelector(`[data-axis-avg="${CSS.escape(studentId)}__${CSS.escape(axis.id)}"]`);
@@ -958,17 +988,174 @@ function renderClassesTab() {
 }
 
 // ============================================================================
-// MODAIS
+// MODAIS (INCLUINDO CONVERSOR AUTOMÁTICO DE NOTAS)
 // ============================================================================
-function openModal({ title, bodyHtml, footerHtml }) {
+function openModal({ title, bodyHtml, footerHtml, onCancel = null }) {
+  modalCancelCallback = onCancel;
   document.getElementById('modalTitle').textContent = title;
   document.getElementById('modalBody').innerHTML = bodyHtml;
   document.getElementById('modalFooter').innerHTML = footerHtml;
   document.getElementById('modalOverlay').classList.remove('hidden');
 }
 
-function closeModal() {
+function closeModal(runCancel = true) {
   document.getElementById('modalOverlay').classList.add('hidden');
+  if (runCancel && typeof modalCancelCallback === 'function') {
+    const cb = modalCancelCallback;
+    modalCancelCallback = null;
+    cb();
+  } else {
+    modalCancelCallback = null;
+  }
+}
+
+function openModeConversionModal({ cls, unitId, axis, item, newMode }) {
+  const oldItemSnapshot = deepClone(item);
+  const unitGrades = cls.gradesByUnit?.[unitId] || {};
+
+  const gradedStudents = cls.students
+    .map(st => ({ student: st, raw: parseLocaleNumber(unitGrades[st.id]?.[item.id]) }))
+    .filter(entry => entry.raw !== null);
+
+  // Verifica outras turmas que também têm essa mesma avaliação no mesmo modo antigo
+  const otherMatchingClasses = state.classes.filter(c => {
+    if (c.id === cls.id) return false;
+    const cAxes = getAxesForUnit(c, unitId);
+    const matchItem = cAxes.flatMap(a => a.items).find(i => i.id === item.id);
+    return matchItem && matchItem.mode === oldItemSnapshot.mode;
+  });
+
+  const oldLabel = getModeLabel(oldItemSnapshot.mode, oldItemSnapshot.totalQuestions);
+  const newLabel = getModeLabel(newMode, oldItemSnapshot.totalQuestions || 20);
+
+  openModal({
+    title: `Converter notas de "${item.name}"`,
+    onCancel: () => {
+      renderAxesEditor();
+    },
+    bodyHtml: `
+      <p style="font-size:0.86rem;color:var(--text)">
+        Existem <strong>${gradedStudents.length} nota(s) já lançada(s)</strong> em <strong>${escapeHtml(cls.serie)} ${escapeHtml(cls.turma)}</strong> no formato <strong>${escapeHtml(oldLabel)}</strong>.
+        Deseja converter esses valores automaticamente para <strong>${escapeHtml(newLabel)}</strong>?
+      </p>
+
+      ${newMode === 'questions' ? `
+        <div class="form-group">
+          <label>Total de questões da prova no novo modo</label>
+          <input type="number" id="mConvTotalQ" class="form-input" min="1" max="500" value="${oldItemSnapshot.totalQuestions || 20}" />
+        </div>
+      ` : `
+        <div class="form-group">
+          <label>Arredondamento da conversão</label>
+          <select id="mConvDecimals" class="form-input">
+            <option value="1" selected>1 casa decimal (ex: 6,4 — padrão escolar)</option>
+            <option value="2">2 casas decimais (ex: 6,36 — mantém a % idêntica)</option>
+          </select>
+        </div>
+      `}
+
+      <div style="background:var(--surface-alt);border:1px solid var(--border);border-radius:10px;padding:12px;">
+        <div style="font-size:0.76rem;font-weight:800;color:var(--text-muted);text-transform:uppercase;margin-bottom:8px;">
+          Prévia da conversão (${Math.min(5, gradedStudents.length)} de ${gradedStudents.length} alunos)
+        </div>
+        <div id="mConvPreviewList" style="display:flex;flex-direction:column;gap:6px;font-size:0.84rem;"></div>
+      </div>
+
+      ${otherMatchingClasses.length > 0 ? `
+        <label class="setting-toggle">
+          <input type="checkbox" id="mConvAllClasses" />
+          <div>
+            <strong>Converter e aplicar também em mais ${otherMatchingClasses.length} turma(s)</strong>
+            <small>Converte automaticamente as notas de "${escapeHtml(item.name)}" nas outras turmas que ainda estão em ${escapeHtml(oldLabel)}.</small>
+          </div>
+        </label>
+      ` : ''}
+
+      <p style="font-size:0.78rem;color:var(--text-muted)">
+        🔒 Seguro: se precisar voltar atrás depois, basta clicar em <strong>↶ Desfazer (Ctrl+Z)</strong>.
+      </p>
+    `,
+    footerHtml: `
+      <button class="btn btn-outline" data-action="close-modal">Cancelar</button>
+      <button class="btn btn-danger-soft" id="btnSwitchNoConvert" title="Muda apenas o tipo de cálculo sem alterar os números digitados">Só trocar modo</button>
+      <button class="btn btn-primary" id="btnConfirmConvert">✓ Converter Notas</button>
+    `
+  });
+
+  const renderPreview = () => {
+    const decimals = Number(document.getElementById('mConvDecimals')?.value || 1);
+    const targetTotalQ = Math.max(1, Number(document.getElementById('mConvTotalQ')?.value || oldItemSnapshot.totalQuestions || 20));
+    const listEl = document.getElementById('mConvPreviewList');
+
+    const sample = gradedStudents.slice(0, 5);
+    if (!sample.length) {
+      listEl.innerHTML = '<span style="color:var(--text-muted)">Sem notas nesta turma para pré-visualizar.</span>';
+      return;
+    }
+
+    listEl.innerHTML = sample.map(({ student, raw }) => {
+      const converted = convertValueToMode(raw, oldItemSnapshot, newMode, targetTotalQ, decimals);
+      const suffixOld = oldItemSnapshot.mode === 'questions' ? `/${oldItemSnapshot.totalQuestions}q` : oldItemSnapshot.mode === 'percent' ? '%' : '';
+      const suffixNew = newMode === 'questions' ? `/${targetTotalQ}q` : newMode === 'percent' ? '%' : '';
+      return `
+        <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--border);padding-bottom:4px;">
+          <span style="font-weight:600;overflow:hidden;text-overflow:ellipsis;max-width:56%">${escapeHtml(student.name)}</span>
+          <span>
+            <strong style="color:var(--text-muted)">${formatInputDisplay(raw)}${suffixOld}</strong>
+            <span style="margin:0 6px;color:var(--primary)">→</span>
+            <strong style="color:var(--green)">${formatInputDisplay(converted)}${suffixNew}</strong>
+          </span>
+        </div>`;
+    }).join('');
+  };
+
+  renderPreview();
+  document.getElementById('mConvDecimals')?.addEventListener('change', renderPreview);
+  document.getElementById('mConvTotalQ')?.addEventListener('input', renderPreview);
+
+  document.getElementById('btnSwitchNoConvert').addEventListener('click', () => {
+    recordUndo(`Modo alterado sem conversão (${item.name})`);
+    item.mode = newMode;
+    cls.updatedAt = Date.now();
+    closeModal(false);
+    scheduleCloudSync(true);
+    renderAll();
+    showToast(`Modo de "${item.name}" alterado sem modificar os números.`, 'warn');
+  });
+
+  document.getElementById('btnConfirmConvert').addEventListener('click', () => {
+    const decimals = Number(document.getElementById('mConvDecimals')?.value || 1);
+    const targetTotalQ = Math.max(1, Number(document.getElementById('mConvTotalQ')?.value || oldItemSnapshot.totalQuestions || 20));
+    const applyOthers = !!document.getElementById('mConvAllClasses')?.checked;
+
+    recordUndo(`Conversão de notas (${item.name}: ${oldItemSnapshot.mode} → ${newMode})`);
+
+    let totalConverted = convertClassItemGrades(cls, unitId, item.id, oldItemSnapshot, newMode, targetTotalQ, decimals);
+    item.mode = newMode;
+    if (newMode === 'questions') item.totalQuestions = targetTotalQ;
+    cls.updatedAt = Date.now();
+
+    let classesAffected = 1;
+    if (applyOthers) {
+      otherMatchingClasses.forEach(otherCls => {
+        const otherAxes = getAxesForUnit(otherCls, unitId);
+        const otherItem = otherAxes.flatMap(a => a.items).find(i => i.id === item.id);
+        if (otherItem && otherItem.mode === oldItemSnapshot.mode) {
+          const otherOldSnapshot = deepClone(otherItem);
+          totalConverted += convertClassItemGrades(otherCls, unitId, otherItem.id, otherOldSnapshot, newMode, targetTotalQ, decimals);
+          otherItem.mode = newMode;
+          if (newMode === 'questions') otherItem.totalQuestions = targetTotalQ;
+          otherCls.updatedAt = Date.now();
+          classesAffected++;
+        }
+      });
+    }
+
+    closeModal(false);
+    scheduleCloudSync(true);
+    renderAll();
+    showToast(`${totalConverted} nota(s) convertida(s) em ${classesAffected} turma(s) com sucesso!`, 'success');
+  });
 }
 
 function openClassModal(existingClass = null) {
@@ -1026,7 +1213,7 @@ function openClassModal(existingClass = null) {
       state.selectedClassId = newClass.id;
     }
 
-    closeModal();
+    closeModal(false);
     scheduleCloudSync(true);
     renderAll();
     showToast('Turma salva com sucesso!', 'success');
@@ -1066,7 +1253,7 @@ function openStudentModal(existingStudent = null) {
       cls.students.push({ id: uid('al'), name });
     }
     cls.updatedAt = Date.now();
-    closeModal();
+    closeModal(false);
     scheduleCloudSync(true);
     renderAll();
     showToast(existingStudent ? 'Nome atualizado!' : 'Aluno cadastrado!', 'success');
@@ -1106,7 +1293,7 @@ function openBulkStudentsModal() {
     lines.forEach(name => cls.students.push({ id: uid('al'), name }));
     cls.students.sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
     cls.updatedAt = Date.now();
-    closeModal();
+    closeModal(false);
     scheduleCloudSync(true);
     renderAll();
     showToast(`${lines.length} aluno(s) adicionado(s)!`, 'success');
@@ -1165,7 +1352,7 @@ function openFirebaseConfigModal() {
         return showToast('Informe ao menos apiKey e projectId válidos.', 'warn');
       }
       localStorage.setItem(FB_CONFIG_OVERRIDE_KEY, JSON.stringify(parsed));
-      closeModal();
+      closeModal(false);
       showToast('Configuração salva! Recarregando conexão Firebase...', 'success');
       setTimeout(() => location.reload(), 600);
     } catch {
@@ -1271,7 +1458,6 @@ function triggerDownload(blob, filename) {
 let gradeEditSnapshotCaptured = false;
 
 function bindEvents() {
-  // Troca de abas
   document.querySelectorAll('.tab').forEach(btn => {
     btn.addEventListener('click', () => {
       activeTab = btn.dataset.tab;
@@ -1280,7 +1466,6 @@ function bindEvents() {
     });
   });
 
-  // Seletor de Turma e Unidade
   document.getElementById('selectClass').addEventListener('change', e => {
     state.selectedClassId = e.target.value;
     saveLocal();
@@ -1293,11 +1478,9 @@ function bindEvents() {
     renderAll();
   });
 
-  // Busca e filtro
   document.getElementById('searchStudent').addEventListener('input', renderGradeTable);
   document.getElementById('filterStatus').addEventListener('change', renderGradeTable);
 
-  // Botões do topo
   document.getElementById('btnUndo').addEventListener('click', undoAction);
   document.getElementById('btnRedo').addEventListener('click', redoAction);
   document.getElementById('btnHistoryLog').addEventListener('click', openHistoryModal);
@@ -1315,7 +1498,6 @@ function bindEvents() {
     else pushAllToCloud();
   });
 
-  // Atalhos Ctrl+Z / Ctrl+Y
   window.addEventListener('keydown', e => {
     const tag = document.activeElement?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA') return;
@@ -1328,7 +1510,6 @@ function bindEvents() {
     }
   });
 
-  // Botões rápidos de alunos/turmas
   document.getElementById('btnQuickAddStudent').addEventListener('click', () => openStudentModal(null));
   document.getElementById('btnAddSingleStudent').addEventListener('click', () => openStudentModal(null));
   document.getElementById('btnBulkStudents').addEventListener('click', openBulkStudentsModal);
@@ -1358,7 +1539,6 @@ function bindEvents() {
     showToast('Notas da unidade limpas. Use Desfazer se precisar voltar.', 'warn');
   });
 
-  // Configurações gerais de cálculo
   document.getElementById('settingPassingScore').addEventListener('change', e => {
     recordUndo('Média mínima alterada');
     state.settings.passingScore = Math.max(1, Math.min(100, Number(e.target.value) || 60));
@@ -1380,7 +1560,6 @@ function bindEvents() {
     renderAll();
   });
 
-  // Ações da aba de avaliações
   document.getElementById('btnAddAxis').addEventListener('click', () => {
     const cls = getCurrentClass();
     if (!cls) return;
@@ -1404,11 +1583,47 @@ function bindEvents() {
     const cls = getCurrentClass();
     if (!cls) return;
     if (!confirm('Aplicar esta estrutura de AVs e métodos de cálculo para TODAS as turmas nesta unidade?')) return;
-    const sourceAxes = deepClone(getAxesForUnit(cls, state.selectedUnitId));
+
+    const unitId = state.selectedUnitId;
+    const sourceAxes = deepClone(getAxesForUnit(cls, unitId));
+    const sourceItemsMap = new Map();
+    sourceAxes.forEach(ax => ax.items.forEach(it => sourceItemsMap.set(it.id, it)));
+
+    let needsConversion = false;
+    state.classes.forEach(c => {
+      if (c.id === cls.id) return;
+      const oldAxes = getAxesForUnit(c, unitId);
+      const unitGrades = c.gradesByUnit?.[unitId] || {};
+      oldAxes.forEach(ax => {
+        ax.items.forEach(oldIt => {
+          const newIt = sourceItemsMap.get(oldIt.id);
+          if (newIt && newIt.mode !== oldIt.mode) {
+            const hasGrades = Object.values(unitGrades).some(stG => parseLocaleNumber(stG?.[oldIt.id]) !== null);
+            if (hasGrades) needsConversion = true;
+          }
+        });
+      });
+    });
+
+    const autoConvertOthers = needsConversion
+      ? confirm('Outras turmas já possuem notas lançadas em avaliações cujo modo mudou (ex: Acertos → Decimal). Deseja converter essas notas automaticamente nas outras turmas também?')
+      : false;
+
     recordUndo('Estrutura aplicada a todas as turmas');
     state.classes.forEach(c => {
+      if (c.id !== cls.id && autoConvertOthers) {
+        const oldAxes = getAxesForUnit(c, unitId);
+        oldAxes.forEach(ax => {
+          ax.items.forEach(oldIt => {
+            const newIt = sourceItemsMap.get(oldIt.id);
+            if (newIt && newIt.mode !== oldIt.mode) {
+              convertClassItemGrades(c, unitId, oldIt.id, oldIt, newIt.mode, newIt.totalQuestions, 1);
+            }
+          });
+        });
+      }
       if (!c.axesByUnit) c.axesByUnit = {};
-      c.axesByUnit[state.selectedUnitId] = deepClone(sourceAxes);
+      c.axesByUnit[unitId] = deepClone(sourceAxes);
       c.updatedAt = Date.now();
     });
     scheduleCloudSync(true);
@@ -1428,16 +1643,39 @@ function bindEvents() {
     showToast('Estrutura padrão restaurada!', 'success');
   });
 
-  // Edição de campos dentro dos cards de eixos (delegação)
+  // Edição de campos dentro dos cards de eixos (com conversor automático ao mudar o modo)
   document.getElementById('axesContainer').addEventListener('change', e => {
     const target = e.target;
     const editType = target.dataset.axisEdit;
     if (!editType) return;
 
     const cls = getCurrentClass();
-    const axes = getAxesForUnit(cls, state.selectedUnitId);
+    const unitId = state.selectedUnitId;
+    const axes = getAxesForUnit(cls, unitId);
     const axis = axes.find(a => a.id === target.dataset.axisId);
     if (!axis) return;
+
+    if (editType === 'item-mode') {
+      const item = axis.items.find(i => i.id === target.dataset.itemId);
+      if (!item) return;
+      const newMode = target.value;
+      if (newMode === item.mode) return;
+
+      const unitGrades = cls.gradesByUnit?.[unitId] || {};
+      const hasGradesHere = cls.students.some(st => parseLocaleNumber(unitGrades[st.id]?.[item.id]) !== null);
+
+      if (hasGradesHere) {
+        openModeConversionModal({ cls, unitId, axis, item, newMode });
+        return;
+      }
+
+      recordUndo(`Modo alterado (${item.name})`);
+      item.mode = newMode;
+      cls.updatedAt = Date.now();
+      scheduleCloudSync(true);
+      renderAll();
+      return;
+    }
 
     recordUndo(`Avaliação alterada (${axis.name})`);
 
@@ -1449,7 +1687,6 @@ function bindEvents() {
       const item = axis.items.find(i => i.id === target.dataset.itemId);
       if (!item) return;
       if (editType === 'item-name') item.name = target.value.trim() || 'Avaliação';
-      if (editType === 'item-mode') item.mode = target.value;
       if (editType === 'item-weight') item.weight = Math.max(0, Number(target.value) || 0);
       if (editType === 'item-questions') item.totalQuestions = Math.max(1, Number(target.value) || 1);
     }
@@ -1459,7 +1696,6 @@ function bindEvents() {
     renderAll();
   });
 
-  // Lançamento de notas na planilha (delegação sem perda de foco)
   const tableWrapper = document.getElementById('gradeTableWrapper');
 
   tableWrapper.addEventListener('focusin', e => {
@@ -1492,7 +1728,6 @@ function bindEvents() {
     scheduleCloudSync(false);
   });
 
-  // Navegação estilo Excel com Enter e setas ↑ ↓
   tableWrapper.addEventListener('keydown', e => {
     const input = e.target;
     if (!input.dataset.gradeInput) return;
@@ -1509,7 +1744,6 @@ function bindEvents() {
     }
   });
 
-  // Delegação global de cliques por data-action
   document.addEventListener('click', e => {
     const trigger = e.target.closest('[data-action]');
     if (!trigger) return;
@@ -1518,7 +1752,7 @@ function bindEvents() {
     const cls = getCurrentClass();
 
     if (action === 'close-modal') {
-      closeModal();
+      closeModal(true);
       return;
     }
 
@@ -1656,10 +1890,9 @@ function bindEvents() {
     }
   });
 
-  // Fechar modal no X ou clicando fora
-  document.getElementById('modalClose').addEventListener('click', closeModal);
+  document.getElementById('modalClose').addEventListener('click', () => closeModal(true));
   document.getElementById('modalOverlay').addEventListener('click', e => {
-    if (e.target.id === 'modalOverlay') closeModal();
+    if (e.target.id === 'modalOverlay') closeModal(true);
   });
 }
 
