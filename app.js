@@ -115,6 +115,12 @@ function formatPct(value) {
   return `${String(rounded).replace('.', ',')}%`;
 }
 
+function formatDec(pctValue) {
+  if (pctValue === null || pctValue === undefined || Number.isNaN(pctValue)) return '—';
+  const dec = Math.round((pctValue / 10) * 10) / 10;
+  return dec.toFixed(1).replace('.', ',');
+}
+
 function formatInputDisplay(val) {
   if (val === null || val === undefined || val === '') return '';
   return String(val).replace('.', ',');
@@ -649,14 +655,17 @@ function renderKPIs() {
     }
   }
 
+  const classAvg = countWithAvg ? sumAvg / countWithAvg : null;
   document.getElementById('kpiTotal').textContent = String(cls.students.length);
-  document.getElementById('kpiAvg').textContent = countWithAvg ? formatPct(sumAvg / countWithAvg) : '—';
+  document.getElementById('kpiAvg').textContent = classAvg !== null
+    ? `${formatPct(classAvg)} (${formatDec(classAvg)})`
+    : '—';
   document.getElementById('kpiPassed').textContent = `${passed} ${countWithAvg ? `(${Math.round((passed / countWithAvg) * 100)}%)` : ''}`;
   document.getElementById('kpiFailed').textContent = `${failed} ${countWithAvg ? `(${Math.round((failed / countWithAvg) * 100)}%)` : ''}`;
 }
 
 // ============================================================================
-// ABA 1: PLANILHA DE NOTAS
+// ABA 1: PLANILHA DE NOTAS (COM MÉDIA EM % E EQUIVALENTE DECIMAL 0-10)
 // ============================================================================
 function renderGradeTable() {
   const wrapper = document.getElementById('gradeTableWrapper');
@@ -694,17 +703,20 @@ function renderGradeTable() {
     return summary.status === statusFilter;
   });
 
+  // Cabeçalho nível 1: cada eixo agora abriga itens + Média (%) + Nota (0–10)
   let groupHeaders = `<th rowspan="2" class="sticky-col">Aluno (${filteredStudents.length})</th>`;
   axes.forEach((axis, idx) => {
-    const colspan = Math.max(1, axis.items.length) + 1;
+    const colspan = Math.max(1, axis.items.length) + 2;
     groupHeaders += `<th colspan="${colspan}" class="axis-color-${idx % 4}">${escapeHtml(axis.name)}</th>`;
   });
   groupHeaders += `
-    <th rowspan="2">Média Final</th>
+    <th rowspan="2">Média Final<br>(%)</th>
+    <th rowspan="2" class="final-dec-header">Média Final<br>(0–10)</th>
     <th rowspan="2">Situação</th>
     <th rowspan="2">Ações</th>
   `;
 
+  // Cabeçalho nível 2: instrumentos + subtotal % + equivalente decimal
   let itemHeaders = '';
   axes.forEach(axis => {
     axis.items.forEach(item => {
@@ -722,7 +734,10 @@ function renderGradeTable() {
           <div class="item-meta">${modeBadge}</div>
         </th>`;
     });
-    itemHeaders += `<th class="av-subtotal-col">Média<br>${escapeHtml(axis.name)}</th>`;
+    itemHeaders += `
+      <th class="av-subtotal-col">Média<br>${escapeHtml(axis.name)} (%)</th>
+      <th class="av-decimal-col">Nota<br>${escapeHtml(axis.name)} (0–10)</th>
+    `;
   });
 
   const passing = Number(state.settings.passingScore) || 60;
@@ -774,14 +789,24 @@ function renderGradeTable() {
 
       const avAvg = summary.axisResults[axis.id];
       const avColor = avAvg === null ? 'color: #94a3b8' : (avAvg >= passing ? 'color: var(--green)' : 'color: var(--red)');
-      cells += `<td class="av-subtotal-col" data-axis-avg="${escapeHtml(student.id)}__${escapeHtml(axis.id)}" style="${avColor}">${formatPct(avAvg)}</td>`;
+      const avDecClass = avAvg === null ? 'dec-empty' : (avAvg >= passing ? 'dec-pass' : 'dec-fail');
+
+      cells += `
+        <td class="av-subtotal-col" data-axis-avg="${escapeHtml(student.id)}__${escapeHtml(axis.id)}" style="${avColor}">${formatPct(avAvg)}</td>
+        <td class="av-decimal-col" data-axis-dec="${escapeHtml(student.id)}__${escapeHtml(axis.id)}">
+          <span class="dec-pill ${avDecClass}">${formatDec(avAvg)}</span>
+        </td>`;
     });
 
     const finalColor = summary.finalAvg === null ? 'color: #94a3b8' : (summary.finalAvg >= passing ? 'color: var(--green)' : 'color: var(--red)');
+    const finalDecClass = summary.finalAvg === null ? 'dec-empty' : (summary.finalAvg >= passing ? 'dec-pass' : 'dec-fail');
     const statusHtml = getStatusBadgeHtml(summary.status);
 
     cells += `
       <td class="final-avg-col" data-final-avg="${escapeHtml(student.id)}" style="${finalColor}">${formatPct(summary.finalAvg)}</td>
+      <td class="final-dec-col" data-final-dec="${escapeHtml(student.id)}">
+        <span class="dec-pill dec-pill-final ${finalDecClass}">${formatDec(summary.finalAvg)}</span>
+      </td>
       <td style="text-align:center" data-status-cell="${escapeHtml(student.id)}">${statusHtml}</td>
       <td>
         <div class="row-actions">
@@ -831,11 +856,17 @@ function updateRowCalculationsDOM(studentId, itemId, rawVal) {
 
   const summary = calculateStudentSummary(cls, unitId, studentId);
   axes.forEach(axis => {
-    const td = document.querySelector(`[data-axis-avg="${CSS.escape(studentId)}__${CSS.escape(axis.id)}"]`);
-    if (td) {
-      const avg = summary.axisResults[axis.id];
-      td.textContent = formatPct(avg);
-      td.style.color = avg === null ? '#94a3b8' : (avg >= passing ? 'var(--green)' : 'var(--red)');
+    const avg = summary.axisResults[axis.id];
+    const tdAvg = document.querySelector(`[data-axis-avg="${CSS.escape(studentId)}__${CSS.escape(axis.id)}"]`);
+    if (tdAvg) {
+      tdAvg.textContent = formatPct(avg);
+      tdAvg.style.color = avg === null ? '#94a3b8' : (avg >= passing ? 'var(--green)' : 'var(--red)');
+    }
+
+    const tdDec = document.querySelector(`[data-axis-dec="${CSS.escape(studentId)}__${CSS.escape(axis.id)}"]`);
+    if (tdDec) {
+      const decClass = avg === null ? 'dec-empty' : (avg >= passing ? 'dec-pass' : 'dec-fail');
+      tdDec.innerHTML = `<span class="dec-pill ${decClass}">${formatDec(avg)}</span>`;
     }
   });
 
@@ -843,6 +874,12 @@ function updateRowCalculationsDOM(studentId, itemId, rawVal) {
   if (finalTd) {
     finalTd.textContent = formatPct(summary.finalAvg);
     finalTd.style.color = summary.finalAvg === null ? '#94a3b8' : (summary.finalAvg >= passing ? 'var(--green)' : 'var(--red)');
+  }
+
+  const finalDecTd = document.querySelector(`[data-final-dec="${CSS.escape(studentId)}"]`);
+  if (finalDecTd) {
+    const finalDecClass = summary.finalAvg === null ? 'dec-empty' : (summary.finalAvg >= passing ? 'dec-pass' : 'dec-fail');
+    finalDecTd.innerHTML = `<span class="dec-pill dec-pill-final ${finalDecClass}">${formatDec(summary.finalAvg)}</span>`;
   }
 
   const statusTd = document.querySelector(`[data-status-cell="${CSS.escape(studentId)}"]`);
@@ -1017,7 +1054,6 @@ function openModeConversionModal({ cls, unitId, axis, item, newMode }) {
     .map(st => ({ student: st, raw: parseLocaleNumber(unitGrades[st.id]?.[item.id]) }))
     .filter(entry => entry.raw !== null);
 
-  // Verifica outras turmas que também têm essa mesma avaliação no mesmo modo antigo
   const otherMatchingClasses = state.classes.filter(c => {
     if (c.id === cls.id) return false;
     const cAxes = getAxesForUnit(c, unitId);
@@ -1362,7 +1398,7 @@ function openFirebaseConfigModal() {
 }
 
 // ============================================================================
-// BACKUP JSON E EXPORTAÇÃO CSV (EXCEL)
+// BACKUP JSON E EXPORTAÇÃO CSV (EXCEL COM % E DECIMAL 0-10)
 // ============================================================================
 function downloadJsonBackup() {
   const data = JSON.stringify(state, null, 2);
@@ -1407,9 +1443,9 @@ function exportCurrentClassCsv() {
   const headers = ['Aluno'];
   axes.forEach(axis => {
     axis.items.forEach(it => headers.push(`${axis.name} - ${it.name} (${it.mode === 'questions' ? `/${it.totalQuestions}q` : it.mode === 'decimal' ? '0-10' : '%'})`));
-    headers.push(`Média ${axis.name} (%)`);
+    headers.push(`Média ${axis.name} (%)`, `Nota ${axis.name} (0-10)`);
   });
-  headers.push('Média Final (%)', 'Situação');
+  headers.push('Média Final (%)', 'Média Final (0-10)', 'Situação');
 
   const rows = [headers];
   const unitGrades = (cls.gradesByUnit && cls.gradesByUnit[unitId]) || {};
@@ -1424,11 +1460,13 @@ function exportCurrentClassCsv() {
         const raw = stGrades[it.id];
         row.push(raw !== null && raw !== undefined && raw !== '' ? formatInputDisplay(raw) : '');
       });
-      row.push(formatPct(summary.axisResults[axis.id]));
+      const avAvg = summary.axisResults[axis.id];
+      row.push(formatPct(avAvg), formatDec(avAvg));
     });
 
     row.push(
       formatPct(summary.finalAvg),
+      formatDec(summary.finalAvg),
       summary.status === 'passed' ? 'Na Média' : summary.status === 'failed' ? 'Abaixo da Média' : 'Pendente'
     );
     rows.push(row);
@@ -1643,7 +1681,6 @@ function bindEvents() {
     showToast('Estrutura padrão restaurada!', 'success');
   });
 
-  // Edição de campos dentro dos cards de eixos (com conversor automático ao mudar o modo)
   document.getElementById('axesContainer').addEventListener('change', e => {
     const target = e.target;
     const editType = target.dataset.axisEdit;
