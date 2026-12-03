@@ -1045,4 +1045,49 @@ body {
   .kpi-grid { grid-template-columns: 1fr 1fr; }
   .input-search { min-width: 100%; }
   .sticky-col { min-width: 165px; }
+/* COLUNAS DECIMAIS (0-10) */
+.av-decimal-col {
+  background: #f1f5f9 !important;
+  text-align: center;
+  font-weight: 800;
+}
+
+.final-dec-header {
+  background: #0b4db3 !important;
+}
+
+.final-dec-col {
+  background: #e0ecff !important;
+  text-align: center;
+  font-weight: 800;
+}
+
+.dec-pill {
+  display: inline-block;
+  min-width: 44px;
+  padding: 3px 8px;
+  border-radius: 7px;
+  font-size: 0.82rem;
+  font-weight: 800;
+  text-align: center;
+}
+
+.dec-pill-final {
+  font-size: 0.92rem;
+  padding: 4px 10px;
+}
+
+.dec-pass {
+  background: var(--green-soft);
+  color: #065f46;
+}
+
+.dec-fail {
+  background: var(--red-soft);
+  color: #991b1b;
+}
+
+.dec-empty {
+  background: #e2e8f0;
+  color: #94a3b8;
 }
